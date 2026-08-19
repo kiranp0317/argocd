@@ -1,0 +1,20 @@
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: myapp-prod
+  namespace: openshift-gitops
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/YOUR_ORG/gitops-repo.git
+    targetRevision: main
+    path: apps/myapp/overlays/prod
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: myapp-prod
+  syncPolicy:
+    # No automated sync block on purpose: prod promotion is a manual
+    # "Sync" click in the ArgoCD UI (or manually bump the tag/commit),
+    # so you get a deliberate promotion gate from dev -> prod.
+    syncOptions:
+      - CreateNamespace=true

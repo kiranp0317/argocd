@@ -1,0 +1,50 @@
+name: Build and Push Image
+
+on:
+  push:
+    branches: [main]
+
+env:
+  IMAGE_NAME: gitops-poc-app
+  ACR_LOGIN_SERVER: ${{ secrets.ACR_LOGIN_SERVER }}   # e.g. myregistry.azurecr.io
+
+jobs:
+  build-and-push:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout app repo
+        uses: actions/checkout@v4
+
+      - name: Set image tag
+        id: vars
+        run: echo "TAG=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Log in to Azure Container Registry
+        uses: azure/docker-login@v2
+        with:
+          login-server: ${{ env.ACR_LOGIN_SERVER }}
+          username: ${{ secrets.ACR_USERNAME }}
+          password: ${{ secrets.ACR_PASSWORD }}
+
+      - name: Build and push image
+        run: |
+          docker build -t ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.TAG }} .
+          docker push ${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.TAG }}
+
+      # This step is what gives you "revision control" in ArgoCD:
+      # it commits the new image tag into the GitOps repo (dev overlay),
+      # ArgoCD detects the git change and syncs -> every deploy is a git commit.
+      - name: Update GitOps repo (dev overlay)
+        env:
+          GITOPS_PAT: ${{ secrets.GITOPS_PAT }}
+        run: |
+          git clone https://x-access-token:${GITOPS_PAT}@github.com/${{ github.repository_owner }}/gitops-repo.git gitops
+          cd gitops/apps/myapp/overlays/dev
+          curl -sSL -o kustomize.tar.gz https://github.com/kubernetes-sigs/kustomize/releases/latest/download/kustomize_v5.4.3_linux_amd64.tar.gz
+          tar -xzf kustomize.tar.gz
+          ./kustomize edit set image APP_IMAGE=${{ env.ACR_LOGIN_SERVER }}/${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.TAG }}
+          git config user.email "ci-bot@example.com"
+          git config user.name "CI Bot"
+          git add .
+          git commit -m "deploy: ${{ env.IMAGE_NAME }}:${{ steps.vars.outputs.TAG }} to dev" || echo "no changes"
+          git push
